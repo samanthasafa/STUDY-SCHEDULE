@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Study Schedule Helper</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      margin: 0;
+      padding: 1.5rem;
+      background: #f5f5f9;
+      color: #222;
+    }
+    h1 {
+      font-size: 1.4rem;
+      margin-bottom: 0.2rem;
+    }
+    p {
+      margin: 0.2rem 0 0.8rem;
+      font-size: 0.95rem;
+    }
+    .card {
+      background: #fff;
+      border-radius: 8px;
+      padding: 1rem 1.2rem;
+      margin-bottom: 1rem;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.06);
+    }
+    label {
+      display: block;
+      font-weight: 600;
+      margin-bottom: 0.25rem;
+      font-size: 0.9rem;
+    }
+    input, button {
+      font: inherit;
+    }
+    input[type="number"],
+    input[type="date"],
+    input[type="time"] {
+      padding: 0.35rem 0.5rem;
+      border-radius: 4px;
+      border: 1px solid #ccc;
+      width: 130px;
+      margin-right: 0.5rem;
+    }
+    button {
+      padding: 0.4rem 0.9rem;
+      border-radius: 4px;
+      border: none;
+      cursor: pointer;
+      font-weight: 600;
+      background: #2563eb;
+      color: white;
+    }
+    button.secondary {
+      background: #10b981;
+    }
+    button:disabled {
+      opacity: 0.6;
+      cursor: default;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      align-items: flex-end;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 0.5rem;
+      font-size: 0.9rem;
+    }
+    th, td {
+      border-bottom: 1px solid #e5e7eb;
+      padding: 0.3rem 0.4rem;
+      text-align: left;
+      white-space: nowrap;
+    }
+    th {
+      background: #f9fafb;
+      font-weight: 600;
+    }
+    .tag {
+      display: inline-block;
+      padding: 0.15rem 0.4rem;
+      border-radius: 999px;
+      background: #eef2ff;
+      font-size: 0.75rem;
+      font-weight: 600;
+      margin-right: 0.25rem;
+    }
+    .note {
+      font-size: 0.8rem;
+      color: #555;
+      margin-top: 0.3rem;
+    }
+    @media (max-width: 600px) {
+      table {
+        font-size: 0.8rem;
+      }
+    }
+  </style>
+</head>
+<body>
+  <h1>Blood Draw, Vital Sign & Blood Glucose Schedule</h1>
+  <p>
+    Subject 1 doses at <strong>08:00</strong>. Subject 2 at <strong>08:01</strong>, etc.<br>
+    Enter the subject number and dosing date to see their full timetable.
+    Click “Enable alarms” to get a notification 3 minutes before each blood draw, vital sign, and blood glucose check.
+  </p>
+
+  <div class="card">
+    <div class="row">
+      <div class="field">
+        <label for="subjectNumber">Subject number</label>
+        <input id="subjectNumber" type="number" min="1" value="1" />
+      </div>
+
+      <div class="field">
+        <label for="doseDate">Dosing date</label>
+        <input id="doseDate" type="date" />
+      </div>
+
+      <div class="field">
+        <label for="doseTime">Start dosing time (Subject 1)</label>
+        <input id="doseTime" type="time" value="08:00" />
+      </div>
+
+      <div class="field">
+        <button id="generateBtn">Generate schedule</button>
+        <button id="alarmBtn" class="secondary" disabled>Enable alarms</button>
+        <span class="note" id="statusNote"></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Subject schedule</h2>
+    <p id="subjectInfo" class="note"></p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Event</th>
+          <th>Relative time</th>
+          <th>Clock time</th>
+          <th>Alarm (–3 min)</th>
+        </tr>
+      </thead>
+      <tbody id="scheduleBody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    // ---- Offsets in minutes after dosing ----
+    // Blood draws
+    const bloodDrawOffsets = [
+      0,   // before dosing (0 hour)
+      10, 20, 30, 40, 50,
+      60,  // 1 h
+      75,  // 1 h 15
+      90,  // 1 h 30
+      105, // 1 h 45
+      120, // 2 h
+      140, // 2 h 20
+      160, // 2 h 40
+      180, // 3 h
+      210, // 3.5 h
+      240, // 4 h
+      270, // 4.5 h
+      300, // 5 h
+      360, // 6 h
+      480, // 8 h
+      600, // 10 h
+      720, // 12 h
+      960, // 16 h
+      1440, // 24 h
+      2160  // 36 h
+    ];
+
+    // Vital signs: before, 1.5, 3, 5, 23 h
+    const vitalOffsets = [
+      0,
+      90,   // 1.5 h
+      180,  // 3 h
+      300,  // 5 h
+      1380  // 23 h
+    ];
+
+    // Blood glucose: before, 1, 2, 3, 4.5, 6, 24 h
+    const glucoseOffsets = [
+      0,
+      60,   // 1 h
+      120,  // 2 h
+      180,  // 3 h
+      270,  // 4.5 h
+      360,  // 6 h
+      1440  // 24 h
+    ];
+
+    const timers = [];
+    const generateBtn = document.getElementById('generateBtn');
+    const alarmBtn = document.getElementById('alarmBtn');
+    const scheduleBody = document.getElementById('scheduleBody');
+    const subjectInfo = document.getElementById('subjectInfo');
+    const statusNote = document.getElementById('statusNote');
+
+    function clearTimers() {
+      while (timers.length) clearTimeout(timers.pop());
+    }
+
+    function addMinutes(date, minutes) {
+      return new Date(date.getTime() + minutes * 60000);
+    }
+
+    function formatTime(date) {
+      return date.toLocaleString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        month: 'short',
+        day: 'numeric'
+      });
+    }
+
+    function formatRelative(mins) {
+      if (mins === 0) return "Before dose (0 h)";
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      if (h === 0) return `${m} min`;
+      if (m === 0) return `${h} h`;
+      return `${h} h ${m} min`;
+    }
+
+    function buildSchedule() {
+      const subj = parseInt(document.getElementById('subjectNumber').value, 10);
+      const dateStr = document.getElementById('doseDate').value;
+      const timeStr = document.getElementById('doseTime').value || "08:00";
+
+      if (!subj || subj < 1 || !dateStr) {
+        alert("Please enter subject number (≥1) and a dosing date.");
+        return null;
+      }
+
+      const [year, month, day] = dateStr.split("-").map(Number);
+      const [hour, minute] = timeStr.split(":").map(Number);
+
+      // Dosing time for subject 1
+      let doseTime = new Date(year, month - 1, day, hour, minute, 0, 0);
+      // Shift by (subject-1) minutes
+      doseTime = addMinutes(doseTime, subj - 1);
+
+      scheduleBody.innerHTML = "";
+      subjectInfo.textContent =
+        `Subject ${subj}: dosing at ${formatTime(doseTime)} (local time).`;
+
+      const events = [];
+
+      bloodDrawOffsets.forEach(m => {
+        events.push({ type: "Blood draw", offset: m });
+      });
+      vitalOffsets.forEach(m => {
+        events.push({ type: "Vital signs", offset: m });
+      });
+      glucoseOffsets.forEach(m => {
+        events.push({ type: "Blood glucose", offset: m });
+      });
+
+      // Sort by time
+      events.sort((a, b) => a.offset - b.offset);
+
+      events.forEach(event => {
+        const eventTime = addMinutes(doseTime, event.offset);
+        const alarmTime = addMinutes(eventTime, -3);
+
+        const tr = document.createElement("tr");
+
+        const typeTd = document.createElement("td");
+        typeTd.innerHTML = `<span class="tag">${event.type}</span>`;
+        tr.appendChild(typeTd);
+
+        const relTd = document.createElement("td");
+        relTd.textContent = formatRelative(event.offset);
+        tr.appendChild(relTd);
+
+        const clockTd = document.createElement("td");
+        clockTd.textContent = formatTime(eventTime);
+        tr.appendChild(clockTd);
+
+        const alarmTd = document.createElement("td");
+        alarmTd.textContent = formatTime(alarmTime);
+        tr.appendChild(alarmTd);
+
+        scheduleBody.appendChild(tr);
+      });
+
+      return { doseTime };
+    }
+
+    function scheduleAllAlarms(doseTime) {
+      if (!("Notification" in window)) {
+        alert("Your browser does not support notifications.");
+        return;
+      }
+
+      function actuallySchedule() {
+        clearTimers();
+        const now = new Date();
+
+        // Helper to set one alarm
+        const scheduleSet = (offsets, label) => {
+          offsets.forEach(offset => {
+            const eventTime = addMinutes(doseTime, offset);
+            const alarmTime = addMinutes(eventTime, -3);
+            if (alarmTime <= now) return; // past
+
+            const delay = alarmTime.getTime() - now.getTime();
+            const timerId = setTimeout(() => {
+              new Notification(`${label} in 3 minutes`, {
+                body: `${label} at ${formatTime(eventTime)} (relative: ${formatRelative(offset)}).`
+              });
+            }, delay);
+            timers.push(timerId);
+          });
+        };
+
+        scheduleSet(bloodDrawOffsets, "Blood draw");
+        scheduleSet(vitalOffsets, "Vital signs");
+        scheduleSet(glucoseOffsets, "Blood glucose");
+
+        statusNote.textContent =
+          "Alarms scheduled. Keep this page open and notifications allowed.";
+      }
+
+      if (Notification.permission === "granted") {
+        actuallySchedule();
+      } else if (Notification.permission !== "denied") {
+        Notification.requestPermission().then(permission => {
+          if (permission === "granted") {
+            actuallySchedule();
+          } else {
+            alert("Notifications blocked – alarms cannot be shown.");
+          }
+        });
+      } else {
+        alert("Notifications are blocked in your browser settings.");
+      }
+    }
+
+    generateBtn.addEventListener("click", () => {
+      const result = buildSchedule();
+      if (result) {
+        alarmBtn.disabled = false;
+        statusNote.textContent =
+          "Schedule updated. Click “Enable alarms” if you want reminders.";
+      }
+    });
+
+    alarmBtn.addEventListener("click", () => {
+      const subj = parseInt(document.getElementById('subjectNumber').value, 10);
+      const dateStr = document.getElementById('doseDate').value;
+      const timeStr = document.getElementById('doseTime').value || "08:00";
+      if (!subj || !dateStr) {
+        alert("Generate the schedule first.");
+        return;
+      }
+      const [year, month, day] = dateStr.split("-").map(Number);
+      const [hour, minute] = timeStr.split(":").map(Number);
+      let doseTime = new Date(year, month - 1, day, hour, minute, 0, 0);
+      doseTime = addMinutes(doseTime, subj - 1);
+
+      scheduleAllAlarms(doseTime);
+    });
+  </script>
+</body>
+</html>
